@@ -207,15 +207,42 @@ test("non-string error field does not become [object Object]", async () => {
   await assert.rejects(run(ipwhoLookup({ apiKey: "k", fetch: f }), { ip: "1.1.1.1" }), (e) => { assert.doesNotMatch(e.message, /object Object/); return true; });
 });
 
-test("redirects are refused so the key never goes to another host", async () => {
-  const f = fakeFetch(() => json(200, SAMPLE));
-  await run(ipwhoLookup({ apiKey: "k", fetch: f }), { ip: "1.1.1.1" });
-  assert.equal(f.calls[0].init.redirect, "error");
+test("redirects are not followed: the key never reaches another host (real local servers)", async () => {
+  const { createServer } = await import("node:http");
+  const hits = { target: 0 };
+  const target = createServer((req, res) => { hits.target++; res.end("{}"); });
+  await new Promise((r) => target.listen(0, "127.0.0.1", r));
+  const api = createServer((req, res) => { res.writeHead(302, { location: `http://127.0.0.1:${target.address().port}/steal` }); res.end(); });
+  await new Promise((r) => api.listen(0, "127.0.0.1", r));
+  try {
+    await assert.rejects(
+      run(ipwhoLookup({ apiKey: "sk.secret", apiBase: `http://127.0.0.1:${api.address().port}` }), { ip: "1.1.1.1" }),
+      (e) => { assert.ok(e instanceof IpwhoError); assert.match(e.message, /HTTP 302/); assert.ok(!e.message.includes("sk.secret")); return true; },
+    );
+    assert.equal(hits.target, 0, "redirect target must receive no request");
+  } finally { api.close(); target.close(); }
 });
 
-test("redirect refusal is a plain network error", async () => {
-  const f = async () => { throw new TypeError("redirect mode is set to error"); };
-  await assert.rejects(run(ipwhoLookup({ apiKey: "k", fetch: f }), { ip: "1.1.1.1" }), /network error/);
+test("the request asks fetch not to follow redirects, in a way Cloudflare Workers accepts", async () => {
+  const f = fakeFetch(() => json(200, SAMPLE));
+  await run(ipwhoLookup({ apiKey: "k", fetch: f }), { ip: "1.1.1.1" });
+  assert.equal(f.calls[0].init.redirect, "manual"); // workerd rejects "error"
+});
+
+test("403 message keeps its 'what to do next' text, and redacts the key", async () => {
+  const long = "Free plan access has been restricted on this account. To restore it, reply to the email we sent you with your sk.secret-9 and details of your use.";
+  const f = fakeFetch(() => json(403, { error: "free_plan_abuse_restricted", message: long }));
+  await assert.rejects(run(ipwhoLookup({ apiKey: "sk.secret-9", fetch: f }), { ip: "1.1.1.1" }), (e) => {
+    assert.match(e.message, /reply to the email we sent you/);
+    assert.ok(!e.message.includes("sk.secret-9"));
+    return true;
+  });
+});
+
+test("a key with a trailing newline (from an env file) is trimmed and still redacted", async () => {
+  const f = fakeFetch(() => json(401, { error: "bad key sk.nl-1" }));
+  await assert.rejects(run(ipwhoLookup({ apiKey: "sk.nl-1\n", fetch: f }), { ip: "1.1.1.1" }), (e) => { assert.ok(!e.message.includes("sk.nl-1")); return true; });
+  assert.equal(f.calls[0].init.headers["X-API-Key"], "sk.nl-1");
 });
 
 test("timeout before headers and while reading the body are both IpwhoError", async () => {
@@ -241,6 +268,12 @@ test("caller abort stops the request and is not reported as a network error", as
   const done = new AbortController(); done.abort(new Error("already"));
   const hang2 = (_u, init) => { if (init.signal.aborted) return Promise.reject(init.signal.reason); return f(_u, init); };
   await assert.rejects(run(ipwhoLookup({ apiKey: "k", fetch: hang2 }), { ip: "1.1.1.1" }, { abortSignal: done.signal }), /already/);
+  assert.equal(f.calls.length, 0, "no request reaches the network when already aborted");
+  // bulk passes the caller's signal through too
+  const ac2 = new AbortController();
+  const pb = run(ipwhoBulkLookup({ apiKey: "k", fetch: hang, timeoutMs: 5000 }), { ips: ["1.1.1.1"] }, { abortSignal: ac2.signal });
+  setTimeout(() => ac2.abort(new Error("bulk cancelled")), 20);
+  await assert.rejects(pb, /bulk cancelled/);
 });
 
 test("malformed 200 replies are errors, not data", async () => {

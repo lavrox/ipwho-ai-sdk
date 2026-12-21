@@ -61,7 +61,7 @@ function trim(data: unknown): unknown {
 }
 
 export async function ipwhoRequest(config: IpwhoConfig, path: string, abortSignal?: AbortSignal): Promise<unknown> {
-  const apiKey = config.apiKey ?? (typeof process !== "undefined" ? process.env?.IPWHO_API_KEY : undefined);
+  const apiKey = (config.apiKey ?? (typeof process !== "undefined" ? process.env?.IPWHO_API_KEY : undefined))?.trim();
   if (!apiKey) {
     throw new IpwhoError("IPWHO_API_KEY is required. Set it in the environment or pass { apiKey } when creating the tool.", 0);
   }
@@ -83,7 +83,8 @@ export async function ipwhoRequest(config: IpwhoConfig, path: string, abortSigna
       method: "GET",
       headers: { "X-API-Key": apiKey, Accept: "application/json", "User-Agent": USER_AGENT },
       // Never follow a redirect: the key header must only ever go to the API host.
-      redirect: "error",
+      // "manual" (not "error") because Cloudflare Workers rejects "error"; a 3xx is not ok, so it becomes an IpwhoError.
+      redirect: "manual",
       signal: controller.signal,
     });
     text = await res.text();
@@ -141,6 +142,7 @@ function describeError(status: number, body: unknown, apiKey: string): string {
   const message = isObject(body) && typeof body.message === "string" ? body.message : "";
   const detailText = redact(code || message, apiKey);
   const detail = detailText ? ` (${clip(detailText)})` : "";
+  const safeMessage = clip(redact(message, apiKey), 300);
   switch (status) {
     case 401:
       return code === "missing_api_key"
@@ -150,7 +152,7 @@ function describeError(status: number, body: unknown, apiKey: string): string {
       if (code === "wrong_api") return "That key belongs to a different Lavrox API. Use your IPWho.org key.";
       if (code === "missing_entitlement") return "Your account has no active IPWho.org plan. Start a plan, or use the free plan, in your IPWho.org account.";
       if (code === "expired_entitlement") return "Your IPWho.org plan has expired. Renew it in your IPWho.org account.";
-      return `IPWho.org refused access for this account${detail}.${message && code ? ` ${clip(redact(message, apiKey))}` : ""}`;
+      return `IPWho.org refused access for this account${detail}.${message && code ? ` ${safeMessage}` : ""}`;
     case 404:
       return `IPWho.org could not look up that address${detail}. It may be invalid or in a reserved range.`;
     case 429:
@@ -173,6 +175,6 @@ function isObject(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
-function clip(s: string): string {
-  return s.length > 60 ? `${s.slice(0, 57)}...` : s;
+function clip(s: string, max = 60): string {
+  return s.length > max ? `${s.slice(0, max - 3)}...` : s;
 }

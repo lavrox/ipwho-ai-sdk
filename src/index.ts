@@ -29,7 +29,7 @@ export function ipwhoLookup(config: IpwhoConfig = {}): Tool<{ ip: string; fields
  */
 export function ipwhoBulkLookup(config: IpwhoConfig = {}): Tool<{ ips: string[] }, unknown[]> {
   return tool({
-    description: `Look up several IPv4 or IPv6 addresses at once with IPWho.org (up to ${MAX_BULK_IPS} per call). Returns one result per address, in the order given. Each result has a success flag: when it is true the result has the same fields as a single lookup; when it is false (for example a private or reserved address, or the plan quota ran out part way) it has a message or error instead of data, so check each one. Use it instead of repeated single lookups when you have a list.`,
+    description: `Look up several IPv4 or IPv6 addresses at once with IPWho.org (up to ${MAX_BULK_IPS} per call). Returns one result per address; match them up by the ip field. Each result has a success flag: when it is true the result has the same fields as a single lookup; when it is false (for example a private or reserved address, or the plan quota ran out part way) it has a message or error instead of data, so check each one. Use it instead of repeated single lookups when you have a list.`,
     inputSchema: z.object({
       ips: z
         .array(z.string().min(2).max(45))

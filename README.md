@@ -43,7 +43,7 @@ On AI SDK 6, import `stepCountIs` instead of `isStepCount`.
 | Tool | What it does |
 | --- | --- |
 | `ipwhoLookup` | Looks up one IPv4 or IPv6 address. Optional `fields` limits the reply to some groups: `geoLocation`, `timezone`, `flag`, `currency`, `connection`, `security`. |
-| `ipwhoBulkLookup` | Looks up up to 100 addresses in one request and returns one result per address, in the order given. The 100 limit is set by this package. Each address counts as one lookup against your quota. |
+| `ipwhoBulkLookup` | Looks up up to 100 addresses in one request and returns one result per address (match them up by the `ip` field). The 100 limit is set by this package. Each address counts as one lookup against your quota. |
 | `ipwhoTools` | Both of the above, ready to pass as `tools`. |
 
 You can also use each one alone: `tools: { ipwhoLookup: ipwhoLookup() }`.
