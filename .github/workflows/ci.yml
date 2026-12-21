@@ -1,0 +1,23 @@
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      # Builds, then runs the tests against a mock API and a mock model. No API key, no network to ipwho.org.
+      - run: npm test
+      # Packs the tarball and installs it into scratch projects: AI SDK 6 and 7, each with zod 3 and zod 4.
+      - name: Consumer matrix (AI SDK 6 and 7, zod 3 and 4)
+        run: bash scripts/check-consumers.sh
