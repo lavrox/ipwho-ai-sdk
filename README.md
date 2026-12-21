@@ -8,17 +8,17 @@
 npm install @ipwho/ai-sdk ai zod
 ```
 
-Works with AI SDK 6 and 7. Node 18 or later.
+Works with AI SDK 6 (Node 18 or later) and AI SDK 7 (Node 22 or later, as the AI SDK itself requires).
 
 ## Set up
 
-Get an API key from your [IPWho.org dashboard](https://www.ipwho.org) and set it:
+Get an API key from the [free plan](https://www.ipwho.org/free-plan) (2,000 lookups a day, no card), then set it:
 
 ```bash
 export IPWHO_API_KEY=your-key
 ```
 
-The key is sent in the `X-API-Key` header, never in the URL. You can also pass it in code with `ipwhoTools({ apiKey })`.
+The key is sent in the `X-API-Key` header, never in the URL, and redirects are refused so it can only go to the API host. You can also pass it in code with `ipwhoTools({ apiKey })`.
 
 ## Use
 
@@ -43,7 +43,7 @@ On AI SDK 6, import `stepCountIs` instead of `isStepCount`.
 | Tool | What it does |
 | --- | --- |
 | `ipwhoLookup` | Looks up one IPv4 or IPv6 address. Optional `fields` limits the reply to some groups: `geoLocation`, `timezone`, `flag`, `currency`, `connection`, `security`. |
-| `ipwhoBulkLookup` | Looks up up to 100 addresses in one request and returns one result per address. The 100 limit is set by this package. |
+| `ipwhoBulkLookup` | Looks up up to 100 addresses in one request and returns one result per address, in the order given. The 100 limit is set by this package. Each address counts as one lookup against your quota. |
 | `ipwhoTools` | Both of the above, ready to pass as `tools`. |
 
 You can also use each one alone: `tools: { ipwhoLookup: ipwhoLookup() }`.
@@ -55,8 +55,9 @@ The same fields the [IPWho.org API](https://www.ipwho.org/docs) returns, grouped
 - Fields can be `null` when the network database has no value, for example `city`, `region` or `connection_type`.
 - `connection.connection_type` is `Cable/DSL`, `Cellular`, `Corporate`, `Satellite` or `null`. It does not say whether an address belongs to a data centre.
 - The `userAgent` block is left out, because it describes the HTTP client that made the request, not the address.
+- In a bulk lookup, check `success` on each result. An address can fail inside a successful call (for example a private address, or the daily quota running out part way). Such a result carries a `message` or an `error` code instead of data.
 
-Errors (invalid address, missing or rejected key, plan limit reached) are thrown as `IpwhoError` with a plain message that never contains your key, so the AI SDK passes them to the model as a tool error.
+Errors (invalid address, missing or rejected key, no active plan, daily quota or burst limit reached, timeout) are thrown as `IpwhoError` with a plain message, so the AI SDK passes them to the model as a tool error. The message never contains your key. A call cancelled by your own abort signal is cancelled, not reported as an IPWho.org error.
 
 ## Options
 

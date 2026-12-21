@@ -25,7 +25,8 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "npm run build && node --test test/*.test.mjs",
     "test:live": "npm run build && node test/live.mjs",
-    "prepublishOnly": "npm run build"
+    "prepublishOnly": "npm test",
+    "test:consumers": "npm run build && bash scripts/check-consumers.sh"
   },
   "keywords": [
     "ai-sdk",
@@ -37,7 +38,7 @@
     "geoip",
     "ip-lookup"
   ],
-  "homepage": "https://www.ipwho.org/docs/ai-sdk",
+  "homepage": "https://www.ipwho.org/docs/api/ai-sdk",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/lavrox/ipwho-ai-sdk.git"
@@ -57,5 +58,6 @@
     "ai": "^7.1.16",
     "typescript": "^5.9.0",
     "zod": "^4.6.7"
-  }
+  },
+  "author": "Lavrox"
 }

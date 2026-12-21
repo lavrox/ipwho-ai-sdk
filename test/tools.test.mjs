@@ -2,7 +2,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { generateText, isStepCount } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
+import { readFileSync } from "node:fs";
 import { ipwhoLookup, ipwhoBulkLookup, ipwhoTools, isIpAddress, IpwhoError } from "../dist/index.js";
+import { USER_AGENT } from "../dist/client.js";
 
 const SAMPLE = {
   success: true,
@@ -24,7 +26,7 @@ function fakeFetch(responder) {
   return f;
 }
 const json = (status, body) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
-const run = (t, input) => t.execute(input, { toolCallId: "t1", messages: [] });
+const run = (t, input, extra = {}) => t.execute(input, { toolCallId: "t1", messages: [], ...extra });
 
 test("single lookup: header auth, no key in URL, userAgent block dropped", async () => {
   const f = fakeFetch(() => json(200, SAMPLE));
@@ -169,4 +171,123 @@ test("end to end through generateText with a mock model", async () => {
   });
   assert.equal(text, "It is in Los Altos, United States.");
   assert.equal(f.calls.length, 1);
+});
+
+test("403 codes get plan or access wording, not 'bad key'", async () => {
+  const cases = [
+    [{ error: "wrong_api" }, /different Lavrox API/],
+    [{ error: "missing_entitlement" }, /no active IPWho\.org plan/],
+    [{ error: "expired_entitlement" }, /plan has expired/],
+    [{ error: "free_plan_abuse_restricted", message: "Contact support at x" }, /refused access.*free_plan_abuse_restricted.*Contact support/],
+  ];
+  for (const [body, re] of cases) {
+    const f = fakeFetch(() => json(403, body));
+    await assert.rejects(run(ipwhoLookup({ apiKey: "k", fetch: f }), { ip: "1.1.1.1" }), (e) => { assert.match(e.message, re); assert.doesNotMatch(e.message, /Check the key/); return true; });
+  }
+});
+
+test("429: daily quota says do not retry; burst says wait", async () => {
+  let f = fakeFetch(() => json(429, { error: "rate_limit_exceeded" }));
+  await assert.rejects(run(ipwhoLookup({ apiKey: "k", fetch: f }), { ip: "1.1.1.1" }), /daily quota.*00:00 UTC.*Do not retry/);
+  f = fakeFetch(() => json(429, { error: "burst_limit_exceeded" }));
+  await assert.rejects(run(ipwhoLookup({ apiKey: "k", fetch: f }), { ip: "1.1.1.1" }), /short time.*retry/);
+});
+
+test("a key echoed back by the server is redacted from errors", async () => {
+  const f = fakeFetch(() => json(401, { error: "Invalid API key sk.secret-123" }));
+  await assert.rejects(run(ipwhoLookup({ apiKey: "sk.secret-123", fetch: f }), { ip: "1.1.1.1" }), (e) => {
+    assert.ok(!e.message.includes("sk.secret-123"));
+    assert.match(e.message, /\[key\]/);
+    return true;
+  });
+});
+
+test("non-string error field does not become [object Object]", async () => {
+  const f = fakeFetch(() => json(403, { error: { nested: true } }));
+  await assert.rejects(run(ipwhoLookup({ apiKey: "k", fetch: f }), { ip: "1.1.1.1" }), (e) => { assert.doesNotMatch(e.message, /object Object/); return true; });
+});
+
+test("redirects are refused so the key never goes to another host", async () => {
+  const f = fakeFetch(() => json(200, SAMPLE));
+  await run(ipwhoLookup({ apiKey: "k", fetch: f }), { ip: "1.1.1.1" });
+  assert.equal(f.calls[0].init.redirect, "error");
+});
+
+test("redirect refusal is a plain network error", async () => {
+  const f = async () => { throw new TypeError("redirect mode is set to error"); };
+  await assert.rejects(run(ipwhoLookup({ apiKey: "k", fetch: f }), { ip: "1.1.1.1" }), /network error/);
+});
+
+test("timeout before headers and while reading the body are both IpwhoError", async () => {
+  const hang = (_u, init) => new Promise((_, rej) => init.signal.addEventListener("abort", () => rej(init.signal.reason)));
+  await assert.rejects(run(ipwhoLookup({ apiKey: "k", fetch: hang, timeoutMs: 30 }), { ip: "1.1.1.1" }), (e) => { assert.ok(e instanceof IpwhoError); assert.match(e.message, /timed out/); return true; });
+  const stallBody = async (_u, init) => ({
+    ok: true, status: 200,
+    text: () => new Promise((_, rej) => init.signal.addEventListener("abort", () => rej(init.signal.reason))),
+  });
+  await assert.rejects(run(ipwhoLookup({ apiKey: "k", fetch: stallBody, timeoutMs: 30 }), { ip: "1.1.1.1" }), (e) => { assert.ok(e instanceof IpwhoError); assert.match(e.message, /timed out/); return true; });
+});
+
+test("caller abort stops the request and is not reported as a network error", async () => {
+  const hang = (_u, init) => new Promise((_, rej) => init.signal.addEventListener("abort", () => rej(init.signal.reason)));
+  const ac = new AbortController();
+  const started = Date.now();
+  const p = run(ipwhoLookup({ apiKey: "k", fetch: hang, timeoutMs: 5000 }), { ip: "1.1.1.1" }, { abortSignal: ac.signal });
+  setTimeout(() => ac.abort(new Error("user cancelled")), 20);
+  await assert.rejects(p, (e) => { assert.ok(!(e instanceof IpwhoError)); assert.match(e.message, /user cancelled/); return true; });
+  assert.ok(Date.now() - started < 1000);
+  // already-aborted signal: no request is made
+  const f = fakeFetch(() => json(200, SAMPLE));
+  const done = new AbortController(); done.abort(new Error("already"));
+  const hang2 = (_u, init) => { if (init.signal.aborted) return Promise.reject(init.signal.reason); return f(_u, init); };
+  await assert.rejects(run(ipwhoLookup({ apiKey: "k", fetch: hang2 }), { ip: "1.1.1.1" }, { abortSignal: done.signal }), /already/);
+});
+
+test("malformed 200 replies are errors, not data", async () => {
+  for (const make of [
+    () => new Response("<html>oops</html>", { status: 200 }),
+    () => new Response("", { status: 200 }),
+    () => json(200, { success: true }),
+    () => json(200, { success: true, data: null }),
+  ]) {
+    const f = fakeFetch(make);
+    await assert.rejects(run(ipwhoLookup({ apiKey: "k", fetch: f }), { ip: "1.1.1.1" }), (e) => { assert.ok(e instanceof IpwhoError); assert.equal(e.status, 502); return true; });
+  }
+});
+
+test("bulk: failed rows pass through next to good rows", async () => {
+  const rows = [
+    { ...SAMPLE.data, success: true },
+    { ip: "10.0.0.1", success: false, message: "Reserved range/Invalid IP address" },
+    { ip: "8.8.8.8", success: false, error: "rate_limit_exceeded" },
+  ];
+  const f = fakeFetch(() => json(200, { success: true, data: { responseArray: rows } }));
+  const out = await run(ipwhoBulkLookup({ apiKey: "k", fetch: f }), { ips: ["76.102.11.203", "10.0.0.1", "8.8.8.8"] });
+  assert.equal(out.length, 3);
+  assert.equal(out[0].success, true);
+  assert.equal(out[0].userAgent, undefined);
+  assert.deepEqual(out[1], rows[1]);
+  assert.equal(out[2].error, "rate_limit_exceeded");
+  assert.match(ipwhoBulkLookup({ apiKey: "k" }).description, /success flag/);
+});
+
+test("zod limits: bad input is refused by the schema", async () => {
+  const { ipwhoLookup: a, ipwhoBulkLookup: b } = ipwhoTools({ apiKey: "k" });
+  const ok = async (t, v) => (await t.inputSchema["~standard"].validate(v)).issues === undefined;
+  assert.ok(await ok(a, { ip: "1.1.1.1" }));
+  assert.ok(await ok(a, { ip: "1.1.1.1", fields: ["geoLocation"] }));
+  assert.ok(!(await ok(a, { ip: "1.1.1.1", fields: ["nope"] })));
+  assert.ok(!(await ok(a, { ip: "x".repeat(46) })));
+  assert.ok(!(await ok(b, { ips: [] })));
+  assert.ok(!(await ok(b, { ips: Array(101).fill("1.1.1.1") })));
+});
+
+test("User-Agent version matches package.json", () => {
+  const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+  assert.ok(USER_AGENT.includes(`ipwho-ai-sdk/${pkg.version} `));
+});
+
+test("published types stay small and portable (explicit return types)", () => {
+  const dts = readFileSync(new URL("../dist/index.d.ts", import.meta.url), "utf8");
+  assert.ok(dts.length < 3000, `index.d.ts is ${dts.length} bytes: return types are being inferred again`);
 });
