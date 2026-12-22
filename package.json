@@ -41,10 +41,10 @@
   "homepage": "https://www.ipwho.org/docs/api/ai-sdk",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/lavrox/ipwho-integration-ai-sdk.git"
+    "url": "git+https://github.com/lavrox/ipwho-integration-vercel-ai-sdk.git"
   },
   "bugs": {
-    "url": "https://github.com/lavrox/ipwho-integration-ai-sdk/issues"
+    "url": "https://github.com/lavrox/ipwho-integration-vercel-ai-sdk/issues"
   },
   "publishConfig": {
     "access": "public"
