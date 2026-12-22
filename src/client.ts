@@ -8,7 +8,7 @@
 
 export const DEFAULT_API_BASE = "https://api.ipwho.org";
 export const VERSION = "0.1.0";
-export const USER_AGENT = `ipwho-ai-sdk/${VERSION} (+https://github.com/lavrox/ipwho-ai-sdk)`;
+export const USER_AGENT = `ipwho-ai-sdk/${VERSION} (+https://github.com/lavrox/ipwho-integration-ai-sdk)`;
 
 /** Max IPs per bulk call. A safety cap chosen by this package, not an API limit. */
 export const MAX_BULK_IPS = 100;

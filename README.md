@@ -72,6 +72,6 @@ ipwhoTools({
 
 - [IPWho.org](https://www.ipwho.org)
 - [API documentation](https://www.ipwho.org/docs)
-- [Source](https://github.com/lavrox/ipwho-ai-sdk)
+- [Source](https://github.com/lavrox/ipwho-integration-ai-sdk)
 
 MIT licence.
